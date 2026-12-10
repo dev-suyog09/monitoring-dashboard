@@ -68,6 +68,13 @@ test.describe('Archive tab: double-click for the full details', () => {
 
 test.describe('Restart backend is a hard reset', () => {
   test('old bell entries and pop-ups are gone once the backend is back, and nothing old comes back as new', async ({ page }) => {
+    // the live fleet always has dozens of instances that are not Started; their real alerts would push the planted one out of the
+    // bell's 60-entry list, so for this test every instance reads as Started
+    await page.route(/\/api\/bots$/, async (route) => {
+      const json = await (await route.fetch()).json();
+      for (const i of json.instances) i.status = 'Started';
+      await route.fulfill({ json });
+    });
     await start(page);
     // an old alert in the bell, as if an instance had gone down earlier
     await page.evaluate(() => {

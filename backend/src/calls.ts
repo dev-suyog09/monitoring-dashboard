@@ -2,6 +2,7 @@ import { ResourceGraphClient } from '@azure/arm-resourcegraph';
 import type { TokenCredential } from '@azure/identity';
 import { graphAll } from './azure.js';
 import { kqlString } from './security.js';
+import { CPU_KEY, CpuDenied, cpuIntervalMin, cpuRows, fetchCpu, findCloudServices, instanceKey, mergeCpu, summarizeCpu, type CpuPoint } from './cpu.js';
 
 /**
  * Concurrent calls per bot, read from the bots' own Application Insights (`botAppInsights*`, one per recording group, in the
@@ -30,6 +31,9 @@ export interface CallInstance {
   peak: number | null;
   avg: number | null;
   lastSeen: string | null;
+  /** CPU of the bot's machine (Azure Monitor): newest reading and the highest in the period. null = not available. */
+  cpu: number | null;
+  cpuPeak: number | null;
 }
 
 export interface CallGroup {
@@ -39,6 +43,8 @@ export interface CallGroup {
   calls: number | null;
   peak: number | null;
   load: number | null;
+  /** CPU of the busiest bot in the group right now. */
+  cpu: number | null;
   lastSeen: string | null;
   instances: CallInstance[];
   /** Total concurrent calls over time (points oldest first). */
@@ -99,7 +105,7 @@ export function shapeGroup(name: string, resourceGroup: string, summary: Record<
   const by = new Map<string, CallInstance>();
   for (const r of summary) {
     const key = String(r.cloud_RoleInstance ?? '');
-    const inst = by.get(key) ?? { instance: key || '(unnamed)', calls: null, gross: null, load: null, peak: null, avg: null, lastSeen: null };
+    const inst = by.get(key) ?? { instance: key || '(unnamed)', calls: null, gross: null, load: null, peak: null, avg: null, lastSeen: null, cpu: null, cpuPeak: null };
     const value = num(r.value);
     const when = typeof r.timestamp === 'string' ? r.timestamp : null;
     if (when && (!inst.lastSeen || when > inst.lastSeen)) inst.lastSeen = when;
@@ -125,10 +131,22 @@ export function shapeGroup(name: string, resourceGroup: string, summary: Record<
     // the busiest moment of the whole group (sum across instances per bin), not the sum of each instance's own peak
     peak: pts.length ? Math.max(...pts.map((p) => p.v)) : sum((i) => i.peak),
     load: loads.length ? round(Math.max(...loads)) : null,
+    cpu: null,
     lastSeen: instances.map((i) => i.lastSeen).filter((x): x is string => !!x).sort().pop() ?? null,
     instances,
     series: pts,
   };
+}
+
+/** Add each bot's CPU (read from Azure Monitor, keyed by the bot's IN_n name) to a recording group. Bots with no reading keep null. */
+export function withCpu(g: CallGroup, byInstance: Map<string, CpuPoint[]>): CallGroup {
+  const sums = new Map([...byInstance].map(([k, pts]) => [instanceKey(k), summarizeCpu(pts)]));
+  const instances = g.instances.map((i) => {
+    const c = sums.get(instanceKey(i.instance));
+    return c ? { ...i, cpu: c.now, cpuPeak: c.peak } : i;
+  });
+  const now = instances.map((i) => i.cpu).filter((x): x is number => x !== null);
+  return { ...g, instances, cpu: now.length ? Math.max(...now) : null };
 }
 
 // ---------------------------------------------------------------- Azure calls
@@ -178,11 +196,34 @@ async function insightsQuery(cred: TokenCredential, id: string, query: string, h
   return res.json();
 }
 
+/**
+ * CPU readings of a subscription's bots, looked up per recording group. CPU is a bonus next to the call counts: when Azure Monitor
+ * cannot be read the call numbers still show and the CPU cells stay empty, so every failure here is swallowed.
+ */
+function cpuByGroup(cred: TokenCredential, subscriptionId: string, hours: number): (resourceGroup: string) => Promise<Map<string, CpuPoint[]>> {
+  const services = findCloudServices(cred, subscriptionId).catch(() => []);
+  const memo = new Map<string, Promise<Map<string, CpuPoint[]>>>();
+  return (resourceGroup) => {
+    const key = resourceGroup.toLowerCase();
+    let p = memo.get(key);
+    if (!p) {
+      p = services.then(async (all) => {
+        const merged = new Map<string, CpuPoint[]>();
+        for (const cs of all.filter((c) => c.resourceGroup.toLowerCase() === key)) mergeCpu(merged, await fetchCpu(cred, cs.id, hours));
+        return merged;
+      }).catch(() => new Map<string, CpuPoint[]>());
+      memo.set(key, p);
+    }
+    return p;
+  };
+}
+
 /** The concurrent-call picture of one customer: every bot recording group in the subscription. */
 export async function checkCalls(cred: TokenCredential, subscriptionId: string, hours: number): Promise<CallsResponse> {
   const all = await findBotInsights(cred, subscriptionId);
   const targets = all.slice(0, MAX_GROUPS);
   const groups: CallGroup[] = new Array(targets.length);
+  const cpuOf = cpuByGroup(cred, subscriptionId, hours);
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(4, targets.length) }, async () => {
@@ -190,8 +231,8 @@ export async function checkCalls(cred: TokenCredential, subscriptionId: string, 
         const i = next++;
         const t = targets[i]!;
         try {
-          const [summary, series] = await Promise.all([insightsQuery(cred, t.id, summaryQuery(hours), hours), insightsQuery(cred, t.id, seriesQuery(hours), hours)]);
-          const g = shapeGroup(t.name, t.resourceGroup, rows(summary), rows(series));
+          const [summary, series, cpu] = await Promise.all([insightsQuery(cred, t.id, summaryQuery(hours), hours), insightsQuery(cred, t.id, seriesQuery(hours), hours), cpuOf(t.resourceGroup)]);
+          const g = withCpu(shapeGroup(t.name, t.resourceGroup, rows(summary), rows(series)), cpu);
           const kept = dropIncompleteSlot(g.series, Math.max(1, Math.round((hours * 60) / 30)) * 60_000);
           groups[i] = kept === g.series ? g : { ...g, series: kept, peak: kept.length ? Math.max(...kept.map((p) => p.v)) : g.peak };
         } catch (err) {
@@ -230,6 +271,8 @@ export const METRIC_NAMES: Record<string, string> = {
   media: 'Total Media Bytes in local storage',
 };
 export const AGGS = ['max', 'avg', 'min'] as const;
+/** Metrics the tab can ask for: the bots' own counters plus CPU (which comes from Azure Monitor, not Application Insights). */
+export const isSeriesMetric = (m: string): boolean => Object.hasOwn(METRIC_NAMES, m) || m === CPU_KEY;
 export type Agg = (typeof AGGS)[number];
 /** Ranges the tab offers; longer ones use wider bins so a chart always has about 70 points. */
 export const RANGE_HOURS = [1, 6, 24, 72, 168];
@@ -315,7 +358,39 @@ export function trimNewestSlot(g: SeriesGroup, slotMs: number, now = Date.now())
   return { ...g, times: g.times.slice(0, -1), cells: g.cells.filter(([ti]) => ti < n - 1) };
 }
 
+/** CPU over time per bot instance: one Azure Monitor read per cloud service (bot) in the subscription. */
+async function checkCpuSeries(cred: TokenCredential, subscriptionId: string, hours: number, agg: Agg): Promise<SeriesResponse> {
+  const all = await findCloudServices(cred, subscriptionId);
+  const targets = all.slice(0, MAX_GROUPS);
+  const groups: SeriesGroup[] = new Array(targets.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, targets.length) }, async () => {
+      while (next < targets.length) {
+        const i = next++;
+        const t = targets[i]!;
+        try {
+          groups[i] = shapeSeries(t.name, t.resourceGroup, cpuRows(await fetchCpu(cred, t.id, hours), agg));
+        } catch (err) {
+          groups[i] = { ...shapeSeries(t.name, t.resourceGroup, []), error: err instanceof CpuDenied ? 'No permission to read CPU for this bot.' : 'Could not read CPU for this bot right now.' };
+        }
+      }
+    }),
+  );
+  return {
+    subscriptionId,
+    hours,
+    bin: cpuIntervalMin(hours),
+    metric: CPU_KEY,
+    agg,
+    generatedAt: new Date().toISOString(),
+    groups,
+    note: all.length > MAX_GROUPS ? `Showing the first ${MAX_GROUPS} of ${all.length} bots.` : all.length === 0 ? 'No bots (cloud services) found in this subscription.' : undefined,
+  };
+}
+
 export async function checkSeries(cred: TokenCredential, subscriptionId: string, hours: number, metric: string, agg: Agg): Promise<SeriesResponse> {
+  if (metric === CPU_KEY) return checkCpuSeries(cred, subscriptionId, hours, agg);
   const all = await findBotInsights(cred, subscriptionId);
   const targets = all.slice(0, MAX_GROUPS);
   const query = timeSeriesQuery(metric, hours, agg);

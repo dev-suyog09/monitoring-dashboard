@@ -179,6 +179,12 @@ export interface InfraInstance {
   cloudService: string;
   instance: string;
   status: string;
+  /** CPU of the instance's machine over the last hour (Azure Monitor); absent/null = could not be read. */
+  cpuPct?: number | null;
+  cpuAvgPct?: number | null;
+  cpuPeakPct?: number | null;
+  /** Time of the newest CPU reading. */
+  cpuAt?: string | null;
 }
 
 /** One SQL database: status, latest long-term-retention backup, storage used vs max size. */

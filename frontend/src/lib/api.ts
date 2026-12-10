@@ -117,6 +117,9 @@ export interface CallInstance {
   peak: number | null;
   avg: number | null;
   lastSeen: string | null;
+  /** CPU of the bot's machine: newest reading and the highest in the period (null = no reading). */
+  cpu: number | null;
+  cpuPeak: number | null;
 }
 export interface CallGroup {
   name: string;
@@ -124,6 +127,8 @@ export interface CallGroup {
   calls: number | null;
   peak: number | null;
   load: number | null;
+  /** CPU of the busiest bot in the group. */
+  cpu: number | null;
   lastSeen: string | null;
   instances: CallInstance[];
   series: { t: string; v: number }[];

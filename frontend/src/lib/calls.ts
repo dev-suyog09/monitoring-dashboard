@@ -18,6 +18,7 @@ export const METRICS: MetricDef[] = [
   { key: 'calls', label: 'Concurrent calls', unit: '', combine: 'sum', blurb: 'Calls being recorded at the same time' },
   { key: 'gross', label: 'Concurrent calls (gross)', unit: '', combine: 'sum', blurb: 'Including calls still being set up or wrapped up' },
   { key: 'load', label: 'Stream load', unit: '%', combine: 'max', blurb: 'How full a bot is (the busiest bot is shown)' },
+  { key: 'cpu', label: 'CPU usage', unit: '%', combine: 'max', blurb: 'How hard each bot machine is working (the busiest bot is shown)' },
   { key: 'audio', label: 'Audio streams', unit: '', combine: 'sum', blurb: 'Audio streams being recorded' },
   { key: 'video', label: 'Video streams', unit: '', combine: 'sum', blurb: 'Video streams being recorded' },
   { key: 'vbss', label: 'Screen-share streams', unit: '', combine: 'sum', blurb: 'Video-based screen sharing streams' },

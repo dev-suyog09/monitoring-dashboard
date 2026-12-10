@@ -121,6 +121,11 @@ export interface InfraInstance {
   cloudService: string;
   instance: string;
   status: string;
+  /** CPU of the instance's machine over the last hour; absent/null = no reading. */
+  cpuPct?: number | null;
+  cpuAvgPct?: number | null;
+  cpuPeakPct?: number | null;
+  cpuAt?: string | null;
 }
 
 export interface InfraDatabase {

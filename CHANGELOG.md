@@ -4,6 +4,18 @@ All notable changes to **Godzilla Health Monitor** (NTRX AppOps).
 Newest first. Each entry is one push to `main`; the short hash lets you open the exact commit.
 The format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased · CPU usage of the bot instances
+
+### Added
+- **CPU of every bot instance.** Read from Azure Monitor ("Percentage CPU" per cloud-service role instance; the bots' own Application Insights
+  carries no CPU). Shown in three places, all on demand like the rest:
+  - **Cloud tab:** each instance chip shows `CPU 4%` (amber from 70%, red from 90%), the bot row shows its busiest instance, and the hover
+    text gives the newest reading with the average and peak of the last hour. It is read by the same *Check* that reads the instance states
+    (one extra Monitor call per bot).
+  - **Concurrent calls (customer panel):** a CPU column (newest reading / peak in the period) and a *Busiest bot CPU* figure.
+  - **Concurrent Calls tab:** *CPU usage* is a new metric next to the call counters, with the same range, Max/Avg/Min, split and heatmap views.
+- If Azure Monitor cannot be read, call counts and instance states still show; only the CPU cells stay empty (never a made-up 0%).
+
 ## Unreleased · VPN-proof scans, hard restart, Archive details panel
 
 ### Added

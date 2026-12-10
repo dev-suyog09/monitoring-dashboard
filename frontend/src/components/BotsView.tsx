@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { BotsResponse } from '../types';
+import type { BotsResponse, InfraInstance } from '../types';
 import { Panel } from './panels';
 import { everyLabel, useSettings } from '../lib/settings';
 import MetricStrip from './MetricStrip';
@@ -7,6 +7,7 @@ import AttentionList, { type AttentionItem } from './AttentionList';
 import BotGroups, { type BotScope } from './BotGroups';
 import { ChartsSection, Donut } from './charts';
 import { lazyPreload } from '../lib/lazy';
+import { barWidth, CPU_HIGH, fmtCpu } from '../lib/cpu';
 
 const BotCharts = lazyPreload(() => import('./viewCharts').then((m) => ({ default: m.BotCharts })));
 import { instanceLevel, isDownState, LEVEL_SCOPE } from '../lib/instanceState';
@@ -48,7 +49,10 @@ export default function BotsView({
     // red = Stopped / Unresponsive; yellow = Starting and every other non-started state
     const red = notStarted.filter((i) => isDownState(i.status)).length;
     const starting = notStarted.length - red;
+    // instances whose CPU is at 90% or more right now (last Azure Monitor reading)
+    const hot = instances.filter((i) => typeof i.cpuPct === 'number' && i.cpuPct >= CPU_HIGH).sort((a, b) => b.cpuPct! - a.cpuPct!);
     return {
+      hot,
       checked: checked.length,
       unreadable: checked.filter((c) => c.error).length,
       notStarted,
@@ -58,13 +62,14 @@ export default function BotsView({
   }, [services, instances]);
 
   // Clicking a card filters the whole tab: the table, and the bots / instances listed below.
-  type CardFilter = 'all' | 'checked' | 'started' | 'down' | 'warn';
+  type CardFilter = 'all' | 'checked' | 'started' | 'down' | 'warn' | 'cpu';
   const [f, setF] = useState<CardFilter>('all');
   const pick = (k: CardFilter) => setF((cur) => (cur === k ? 'all' : k));
-  const statusFilter = useMemo<((s: string) => boolean) | null>(() => {
-    if (f === 'started') return (s) => s === 'Started';
-    if (f === 'down') return (s) => isDownState(s);
-    if (f === 'warn') return (s) => s !== 'Started' && !isDownState(s);
+  const statusFilter = useMemo<((i: InfraInstance) => boolean) | null>(() => {
+    if (f === 'started') return (i) => i.status === 'Started';
+    if (f === 'down') return (i) => isDownState(i.status);
+    if (f === 'warn') return (i) => i.status !== 'Started' && !isDownState(i.status);
+    if (f === 'cpu') return (i) => typeof i.cpuPct === 'number' && i.cpuPct >= CPU_HIGH;
     return null;
   }, [f]);
   const tableRows = useMemo(
@@ -73,18 +78,19 @@ export default function BotsView({
   );
   /** Bots with something not started, worst first. */
   const attention = useMemo(() => {
-    const by = new Map<string, { name: string; sub: string; down: number; other: number; total: number }>();
+    const by = new Map<string, { name: string; sub: string; down: number; other: number; hot: number; total: number }>();
     for (const i of instances) {
       const k = `${i.subscriptionId}|${i.cloudService}`;
-      const e = by.get(k) ?? { name: i.cloudService, sub: i.subscription, down: 0, other: 0, total: 0 };
+      const e = by.get(k) ?? { name: i.cloudService, sub: i.subscription, down: 0, other: 0, hot: 0, total: 0 };
       e.total++;
       if (isDownState(i.status)) e.down++;
       else if (i.status !== 'Started') e.other++;
+      if (typeof i.cpuPct === 'number' && i.cpuPct >= CPU_HIGH) e.hot++;
       by.set(k, e);
     }
     return [...by.entries()]
-      .filter(([, e]) => e.down > 0 || e.other > 0)
-      .sort((a, b) => b[1].down * 100 + b[1].other - (a[1].down * 100 + a[1].other));
+      .filter(([, e]) => e.down > 0 || e.other > 0 || e.hot > 0)
+      .sort((a, b) => b[1].down * 100 + b[1].hot * 10 + b[1].other - (a[1].down * 100 + a[1].hot * 10 + a[1].other));
   }, [instances]);
   const attentionItems: AttentionItem[] = attention.slice(0, 6).map(([key, e]) => ({
     key,
@@ -93,9 +99,10 @@ export default function BotsView({
     badge: e.name.slice(0, 2).toUpperCase(),
     pills: [
       ...(e.down > 0 ? [{ text: `${e.down} down`, scope: 'st-err' }] : []),
+      ...(e.hot > 0 ? [{ text: `${e.hot} high CPU`, scope: 'st-err' }] : []),
       ...(e.other > 0 ? [{ text: `${e.other} starting / other`, scope: 'st-warn' }] : []),
     ],
-    onClick: () => setF(e.down > 0 ? 'down' : 'warn'),
+    onClick: () => setF(e.down > 0 ? 'down' : e.hot > 0 ? 'cpu' : 'warn'),
   }));
   const upCount = instances.length - stats.notStarted.length;
   const unchecked = services.length - stats.checked;
@@ -106,6 +113,7 @@ export default function BotsView({
     started: 'started instances',
     down: 'stopped / unresponsive instances',
     warn: 'starting / other instances (not started, not stopped)',
+    cpu: `instances with CPU at ${CPU_HIGH}% or more`,
   };
 
   if (error && !data) {
@@ -186,6 +194,15 @@ export default function BotsView({
             active: f === 'warn',
             onClick: () => pick('warn'),
           },
+          {
+            key: 'cpu',
+            label: `High CPU (${CPU_HIGH}%+)`,
+            value: stats.checked === 0 ? '—' : stats.hot.length,
+            sub: stats.checked === 0 ? 'not checked yet' : stats.hot.length > 0 ? 'over 90% right now' : 'none',
+            tone: stats.checked === 0 ? 'idle' : stats.hot.length > 0 ? 'err' : 'ok',
+            active: f === 'cpu',
+            onClick: () => pick('cpu'),
+          },
         ]}
       />
 
@@ -206,7 +223,47 @@ export default function BotsView({
         </div>
       )}
 
-      {stats.checked > 0 && f !== 'started' && (
+      {stats.hot.length > 0 && (f === 'all' || f === 'cpu') && (
+        <Panel
+          title={`Instances with CPU at ${CPU_HIGH}% or more`}
+          right={<span className="panel-legend">{stats.hot.length} instance{stats.hot.length === 1 ? '' : 's'} · last reading, worst first</span>}
+          bodyClass="panel-bd-flush"
+        >
+          <div className="dtable-wrap">
+            <table className="dtable">
+              <thead>
+                <tr>
+                  <th>Cloud service</th>
+                  <th>Instance</th>
+                  <th>CPU now</th>
+                  <th>Average (1 h)</th>
+                  <th>Peak (1 h)</th>
+                  <th>Read at</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.hot.map((i) => (
+                  <tr key={`${i.subscriptionId}|${i.cloudService}|${i.instance}`} style={{ cursor: 'default' }}>
+                    <td className="mono" title={i.subscription}>{i.cloudService}</td>
+                    <td className="mono">{i.instance.replace(/^MicrosoftTeams\./, '')}</td>
+                    <td className="cpu-bad">
+                      <span className="cpu-meter" aria-hidden>
+                        <i style={{ width: `${barWidth(i.cpuPct)}%` }} />
+                      </span>
+                      {fmtCpu(i.cpuPct)}
+                    </td>
+                    <td>{fmtCpu(i.cpuAvgPct)}</td>
+                    <td>{fmtCpu(i.cpuPeakPct)}</td>
+                    <td>{i.cpuAt ? new Date(i.cpuAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {stats.checked > 0 && f !== 'started' && f !== 'cpu' && (
         <Panel
           title="Instances that are not started"
           right={

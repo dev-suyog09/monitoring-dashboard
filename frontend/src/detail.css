@@ -96,3 +96,18 @@
   .cd-avatar { width: 48px; height: 48px; border-radius: 16px; font-size: 15px; }
   .sheet-xl .sheet-title { font-size: 21px; }
 }
+
+/* CPU usage of the bot machines: grey when unknown, green below 70%, amber from 70%, red from 90% */
+.cpu-none { color: var(--text-3); }
+.cpu-ok { color: var(--ok-fg, var(--ok)); }
+.cpu-warn { color: var(--warn-fg, var(--warn)); font-weight: 700; }
+.cpu-bad { color: var(--err-fg, var(--err)); font-weight: 700; }
+.cc-inst td small { color: var(--text-3); font-weight: 500; font-size: 11.5px; }
+/* a small bar plus the number: the bar is what you scan, the number is for the details */
+.cpu-tag { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; padding-left: 7px; border-left: 1px solid color-mix(in srgb, currentColor 30%, transparent); font-size: 10.5px; font-weight: 700; letter-spacing: 0.01em; }
+.cpu-meter { display: inline-block; width: 40px; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--text-3) 28%, transparent); overflow: hidden; vertical-align: middle; flex: none; }
+.cpu-meter i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+.cc-inst td .cpu-meter { margin-right: 7px; width: 54px; }
+.cpu-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
+.cpu-legend i { display: inline-block; width: 18px; height: 6px; border-radius: 999px; background: currentColor; margin-left: 6px; }
+.chip.cpu-chip { background: var(--card); border: 1px solid var(--border); font-weight: 700; }

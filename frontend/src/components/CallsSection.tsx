@@ -2,6 +2,7 @@ import '../calls.css';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { checkCalls, type CallGroup, type CallsResponse } from '../lib/api';
 import { PALETTE, fmtTime, type Series } from '../lib/calls';
+import { barWidth, cpuLevel, fmtCpu } from '../lib/cpu';
 // the chart code is only fetched when there is something to draw
 const TimeChart = lazy(() => import('./CallsCharts').then((m) => ({ default: m.TimeChart })));
 import { AnimatedText } from './panels';
@@ -73,6 +74,10 @@ function Group({ g, color }: { g: CallGroup; color: string }) {
               <b>{g.load === null ? '–' : `${Math.round(g.load)}%`}</b>
               <span>load (busiest bot)</span>
             </div>
+            <div>
+              <b className={`cpu-${cpuLevel(g.cpu)}`}>{fmtCpu(g.cpu)}</b>
+              <span>CPU (busiest bot)</span>
+            </div>
           </div>
           {g.instances.length > 0 && (
             <table className="cc-inst">
@@ -83,6 +88,7 @@ function Group({ g, color }: { g: CallGroup; color: string }) {
                   <th>Peak</th>
                   <th>Avg</th>
                   <th>Load</th>
+                  <th title="CPU of the bot machine: newest reading, and the peak in this period">CPU</th>
                   <th>Last reading</th>
                 </tr>
               </thead>
@@ -94,6 +100,15 @@ function Group({ g, color }: { g: CallGroup; color: string }) {
                     <td>{fmt(i.peak)}</td>
                     <td>{i.avg === null ? '–' : i.avg}</td>
                     <td>{i.load === null ? '–' : `${Math.round(i.load)}%`}</td>
+                    <td className={`cpu-${cpuLevel(i.cpuPeak)}`} title={i.cpu === null ? 'No CPU reading' : `now ${fmtCpu(i.cpu)} · peak ${fmtCpu(i.cpuPeak)}`}>
+                      {i.cpu !== null && i.cpu !== undefined && (
+                        <span className="cpu-meter" aria-hidden>
+                          <i style={{ width: `${barWidth(i.cpu)}%` }} />
+                        </span>
+                      )}
+                      {i.cpu === null ? '–' : fmtCpu(i.cpu)}
+                      {i.cpuPeak !== null && i.cpuPeak !== i.cpu && <small> / {fmtCpu(i.cpuPeak)}</small>}
+                    </td>
                     <td className={stale(i.lastSeen) ? 'cc-warn' : ''}>{ago(i.lastSeen)}</td>
                   </tr>
                 ))}
@@ -155,6 +170,8 @@ export default function CallsSection({ subscriptionId, onOpenFull }: { subscript
   const bots = data ? data.groups.reduce((a, g) => a + g.instances.length, 0) : 0;
   const quietBots = data ? data.groups.reduce((a, g) => a + g.instances.filter((i) => stale(i.lastSeen)).length, 0) : 0;
   const maxLoad = data ? Math.max(0, ...data.groups.map((g) => g.load ?? 0)) : 0;
+  const cpus = data ? data.groups.map((g) => g.cpu).filter((x): x is number => x !== null) : [];
+  const maxCpu = cpus.length ? Math.max(...cpus) : null;
 
   return (
     <section className="cd-sec cc-section" aria-label="Concurrent calls">
@@ -217,6 +234,7 @@ export default function CallsSection({ subscriptionId, onOpenFull }: { subscript
             <Stat label="Calls now" value={fmt(now)} sub={`across ${data.groups.length} recording group${data.groups.length === 1 ? '' : 's'}`} tone="accent" />
             <Stat label="Peak" value={fmt(chart?.peak ?? null)} sub={chart?.peakAt ? `at ${fmtTime(chart.peakAt, data.hours)}` : undefined} />
             <Stat label="Busiest bot load" value={`${Math.round(maxLoad)}%`} sub="of its capacity" />
+            <Stat label="Busiest bot CPU" value={fmtCpu(maxCpu)} sub={maxCpu === null ? 'no reading' : 'of its processor'} tone={cpuLevel(maxCpu) === 'bad' ? 'warn' : ''} />
             <Stat label="Bots reporting" value={`${bots - quietBots}/${bots}`} sub={quietBots > 0 ? `${quietBots} quiet 10+ min` : 'all reporting'} tone={quietBots > 0 ? 'warn' : 'ok'} />
           </div>
           {chart && chart.series.length > 0 && (

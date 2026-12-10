@@ -9,7 +9,7 @@ import { loadConfig } from './config.js';
 import { buildAccountClients, mgmtCredential } from './azure.js';
 import { checkAccount, todayStr, setEgressIp, friendlyError, isNotFound } from './checker.js';
 import { checkBotStorage } from './bot.js';
-import { AGGS, checkCalls, checkSeries, HOUR_CHOICES, isGuid, METRIC_NAMES, RANGE_HOURS, type Agg, type CallsResponse, type SeriesResponse } from './calls.js';
+import { AGGS, checkCalls, checkSeries, HOUR_CHOICES, isGuid, isSeriesMetric, RANGE_HOURS, type Agg, type CallsResponse, type SeriesResponse } from './calls.js';
 import { listLatestFiles, listLatestFilesShare, type LatestFiles } from './files.js';
 import { InfraStore } from './infra.js';
 import { csrfGuard, hostGuard, rateLimiter, securityHeaders } from './security.js';
@@ -517,7 +517,7 @@ app.post('/api/calls/series', async (req, res) => {
   const hours = Number(req.query.hours ?? 1);
   const metric = String(req.query.metric ?? 'calls');
   const agg = String(req.query.agg ?? 'max') as Agg;
-  if (!isGuid(sub) || !RANGE_HOURS.includes(hours) || !Object.hasOwn(METRIC_NAMES, metric) || !AGGS.includes(agg)) {
+  if (!isGuid(sub) || !RANGE_HOURS.includes(hours) || !isSeriesMetric(metric) || !AGGS.includes(agg)) {
     res.status(400).json({ error: 'Invalid subscriptionId, hours, metric or agg.' });
     return;
   }

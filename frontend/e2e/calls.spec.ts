@@ -73,7 +73,7 @@ test.describe('Concurrent calls (on demand)', () => {
     await expect(first.locator('.cc-nums b').nth(1)).toHaveText('41');
     await expect(first.locator('.cc-nums b').nth(2)).toHaveText('56%');
     await expect(sec.locator('.cc-chart .ch-svg')).toBeVisible();
-    await expect(sec.locator('.cc-stat')).toHaveCount(4);
+    await expect(sec.locator('.cc-stat')).toHaveCount(5);
     await expect(first.locator('.cc-inst tbody tr')).toHaveCount(2);
     await expect(first.locator('.cc-seen.cc-warn')).toHaveCount(0);
     // a bot that has gone quiet is flagged; one with no readings and one without permission say so

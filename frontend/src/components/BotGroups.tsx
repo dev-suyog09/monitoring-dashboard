@@ -3,6 +3,8 @@ import type { BotsResponse } from '../types';
 import { groupBots, healthOf, type BotEntry, type BotGroup, type Health } from '../lib/botGroups';
 import { Panel } from './panels';
 import { instanceLevel, LEVEL_SCOPE } from '../lib/instanceState';
+import { barWidth, cpuLevel, cpuTitle, fmtCpu, maxCpu } from '../lib/cpu';
+import type { InfraInstance } from '../types';
 
 export type BotScope = { customer?: string; env?: string; service?: string; subscriptionId?: string };
 
@@ -16,13 +18,23 @@ function shortInstance(name: string): string {
   return m ? m[1]! : name;
 }
 
-function InstanceChip({ name, status }: { name: string; status: string }) {
+function InstanceChip({ inst }: { inst: InfraInstance }) {
+  const { instance: name, status } = inst;
   const scope = LEVEL_SCOPE[instanceLevel(status)];
+  const level = cpuLevel(inst.cpuPct);
   return (
-    <span className={`chip ${scope}`} title={`${name} — ${status}`}>
+    <span className={`chip ${scope}`} title={`${name} — ${status}\n${cpuTitle(inst)}`}>
       <span className="dot" />
       {shortInstance(name)}
       {status !== 'Started' && <> · {status}</>}
+      {level !== 'none' && (
+        <span className={`cpu-tag cpu-${level}`}>
+          <span className="cpu-meter" aria-hidden>
+            <i style={{ width: `${barWidth(inst.cpuPct)}%` }} />
+          </span>
+          {fmtCpu(inst.cpuPct)}
+        </span>
+      )}
     </span>
   );
 }
@@ -59,7 +71,7 @@ function CheckButton({
   );
 }
 
-type StatusFilter = ((status: string) => boolean) | null;
+type StatusFilter = ((i: InfraInstance) => boolean) | null;
 
 function Bot({
   b,
@@ -97,6 +109,11 @@ function Bot({
             {b.started}/{b.instances.length} instances
           </span>
         )}
+        {b.checked && !b.service.error && maxCpu(b.instances) !== null && (
+          <span className={`chip cpu-chip cpu-${cpuLevel(maxCpu(b.instances))}`} title="CPU of the busiest instance of this bot (last reading)">
+            CPU {fmtCpu(maxCpu(b.instances))}
+          </span>
+        )}
         <span className="ml-auto">
           <CheckButton
             label={b.checked ? '⟳ Re-check' : 'Check'}
@@ -109,8 +126,8 @@ function Bot({
       </div>
       {b.instances.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {(chipFilter ? b.instances.filter((i) => chipFilter(i.status)) : b.instances).map((i) => (
-            <InstanceChip key={i.instance} name={i.instance} status={i.status} />
+          {(chipFilter ? b.instances.filter(chipFilter) : b.instances).map((i) => (
+            <InstanceChip key={i.instance} inst={i} />
           ))}
         </div>
       )}
@@ -208,7 +225,7 @@ export default function BotGroups({
           ? {
               ...g,
               bots: g.bots.filter(
-                (b) => (!onlyChecked || b.checked) && (!statusFilter || b.instances.some((i) => statusFilter(i.status))),
+                (b) => (!onlyChecked || b.checked) && (!statusFilter || b.instances.some(statusFilter)),
               ),
             }
           : g,
@@ -229,6 +246,9 @@ export default function BotGroups({
       }
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="cpu-legend" title="The bar on each instance is its CPU usage (last reading)">
+          CPU: <i className="cpu-ok" /> under 70% <i className="cpu-warn" /> 70-89% <i className="cpu-bad" /> 90%+
+        </span>
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}

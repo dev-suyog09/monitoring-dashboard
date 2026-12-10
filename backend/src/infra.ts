@@ -10,6 +10,7 @@ import { ResourceGraphClient } from '@azure/arm-resourcegraph';
 import type { AppConfig } from './config.js';
 import type { BotsResponse, DatabasesResponse, InfraCloudService, InfraDatabase, InfraInstance } from './types.js';
 import { graphAll, mgmtCredential } from './azure.js';
+import { fetchCpu, summarizeCpu, type CpuPoint } from './cpu.js';
 import { readCache, writeCacheSoon } from './cache.js';
 
 const ARM = 'https://management.azure.com';
@@ -255,6 +256,12 @@ async function discoverDatabases(cfg: AppConfig, cred: TokenCredential): Promise
 
 // ---------------------------------------------------------------- live checks
 
+/** The CPU columns of one instance from its Azure Monitor readings (all null when there are none). */
+export function cpuFields(points: CpuPoint[] | undefined): Pick<InfraInstance, 'cpuPct' | 'cpuAvgPct' | 'cpuPeakPct' | 'cpuAt'> {
+  const c = summarizeCpu(points);
+  return { cpuPct: c.now, cpuAvgPct: c.avg, cpuPeakPct: c.peak, cpuAt: c.at };
+}
+
 /** Read the role instances (and their states) of the given cloud services. */
 async function checkBotServices(
   cred: TokenCredential,
@@ -268,10 +275,15 @@ async function checkBotServices(
     // One call returns every instance together with its state ($expand=instanceView) instead of one call per instance:
     // ~1,300 calls became ~160 for the whole fleet. If a response lacks the expanded view we fall back to per-instance calls.
     type View = { statuses?: Array<{ code?: string; displayStatus?: string }> };
-    const list = await armList<{ name: string; properties?: { instanceView?: View } }>(
-      cred,
-      `${base}?api-version=2022-04-04&$expand=instanceView`,
+    // CPU of every instance of this bot in one more call, side by side with the listing. A bonus: if it cannot be read the
+    // instances still show their state, just without CPU.
+    const cpuCall = fetchCpu(cred, `/subscriptions/${cs.subscriptionId}/resourceGroups/${cs.resourceGroup}/providers/Microsoft.Compute/cloudServices/${cs.name}`, 1).catch(
+      () => null,
     );
+    const [list, cpu] = await Promise.all([
+      armList<{ name: string; properties?: { instanceView?: View } }>(cred, `${base}?api-version=2022-04-04&$expand=instanceView`),
+      cpuCall,
+    ]);
     const instances: InfraInstance[] = [];
     await pMap(list ?? [], 8, async (ri) => {
       const view: View | null = ri.properties?.instanceView
@@ -284,6 +296,7 @@ async function checkBotServices(
         cloudService: cs.name,
         instance: ri.name,
         status: view ? parseRoleState(view.statuses) : 'Unknown',
+        ...cpuFields(cpu?.get(ri.name)),
       });
     });
     instances.sort((a, b) => a.instance.localeCompare(b.instance, undefined, { numeric: true }));
